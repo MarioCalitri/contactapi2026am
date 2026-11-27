@@ -2,52 +2,66 @@
     require ('connect.php');
     header('Content-Type: application/json');
 
+    // Log errors instead of printing HTML into JSON responses
+    ini_set('display_errors', 0);
+    ini_set('log_errors', 1);
+    error_reporting(E_ALL);
+
+    // Get the posted data
     $postdata = file_get_contents("php://input");
 
     if (isset($postdata) && !empty($postdata)) {
         $request = json_decode($postdata);
-        $payload = isset($request->data) ? $request->data : $request;
 
-        if (trim($payload->firstName ?? '') == '' || trim($payload->lastName ?? '') == '' ||
-            trim($payload->emailAddress ?? '') == '' || trim($payload->phoneNumber ?? '') == '' ||
-            trim($payload->dob ?? '') == '') {
+        if (!isset($request->data)) {
+            http_response_code(400);
+            echo json_encode(['message' => 'Invalid request payload']);
+            exit;
+        }
 
+        // Validate required fields
+        if (
+            empty(trim($request->data->firstName ?? '')) ||
+            empty(trim($request->data->lastName ?? '')) ||
+            empty(trim($request->data->emailAddress ?? '')) ||
+            empty(trim($request->data->phoneNumber ?? '')) ||
+            empty(trim($request->data->dob ?? ''))
+        ) {
             http_response_code(400);
             echo json_encode(['message' => 'missing required fields']);
             exit;
         }
 
-        $firstName = mysqli_real_escape_string($con, trim($payload->firstName));
-        $lastName = mysqli_real_escape_string($con, trim($payload->lastName));
-        $emailAddress = mysqli_real_escape_string($con, trim($payload->emailAddress));
-        $phoneNumber = mysqli_real_escape_string($con, trim($payload->phoneNumber));
-        $dob = mysqli_real_escape_string($con, trim($payload->dob));
-        $imageName = mysqli_real_escape_string($con, trim($payload->imageName ?? ''));
+        // Sanitize
+        $firstName = mysqli_real_escape_string($con, trim($request->data->firstName));
+        $lastName = mysqli_real_escape_string($con, trim($request->data->lastName));
+        $emailAddress = mysqli_real_escape_string($con, trim($request->data->emailAddress));
+        $phoneNumber = mysqli_real_escape_string($con, trim($request->data->phoneNumber));
+        $dob = mysqli_real_escape_string($con, trim($request->data->dob));
+        $imageName = mysqli_real_escape_string($con, trim($request->data->imageName ?? ''));
 
+        // Extract filename
         $origimg = str_replace('\\', '/', $imageName);
         $new = basename($origimg);
         if (empty($new)) {
             $new = 'placeholder_100.jpg';
         }
 
-        try {
-            // Check duplicate email
-            $checkEmailSql = "SELECT 1 FROM contacts WHERE emailAddress = '{$emailAddress}'";
-            $checkEmailResult = mysqli_query($con, $checkEmailSql);
+        // Check duplicate email
+        $checkEmailSql = "SELECT 1 FROM contacts WHERE emailAddress = '{$emailAddress}'";
+        $checkEmailResult = mysqli_query($con, $checkEmailSql);
 
-            if (mysqli_num_rows($checkEmailResult) > 0) {
-                http_response_code(409);
-                echo json_encode(['message' => 'Duplicate email address.']);
-                exit;
-            }
+        if ($checkEmailResult && mysqli_num_rows($checkEmailResult) > 0) {
+            http_response_code(409);
+            echo json_encode(['message' => 'Duplicate email address.']);
+            exit;
+        }
 
-            $typeID = isset($payload->typeID) && $payload->typeID !== '' ? (int)$payload->typeID : 1;
+        // Insert into database
+        $sql = "INSERT INTO `contacts` (`firstName`, `lastName`, `emailAddress`, `phoneNumber`, `dob`, `imageName`)
+                VALUES ('{$firstName}', '{$lastName}', '{$emailAddress}', '{$phoneNumber}', '{$dob}', '{$new}')";
 
-            // Insert into database
-            $sql = "INSERT INTO `contacts`(`firstName`, `lastName`, `emailAddress`, `phoneNumber`, `dob`, `imageName`, `typeID`)
-                VALUES('{$firstName}', '{$lastName}', '{$emailAddress}', '{$phoneNumber}', '{$dob}', '{$new}', {$typeID})";
-            mysqli_query($con, $sql);
-
+        if (mysqli_query($con, $sql)) {
             http_response_code(201);
             echo json_encode([
                 'data' => [
@@ -60,9 +74,9 @@
                     'imageName' => $new
                 ]
             ]);
-        } catch (mysqli_sql_exception $e) {
+        } else {
             http_response_code(422);
-            echo json_encode(['message' => 'SQL Error: ' . $e->getMessage()]);
+            echo json_encode(['message' => 'Database insert failed.']);
         }
     }
 ?>
